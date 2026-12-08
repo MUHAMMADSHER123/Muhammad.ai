@@ -70,7 +70,9 @@ public class MainActivity extends Activity {
         } catch (JSONException e) {
             history = new JSONArray();
         }
-        speech = new TextToSpeech(this, status -> { });
+        // RHVoice has Uzbek voices; Android uses the default engine if it is not installed.
+        speech = new TextToSpeech(this, status -> { },
+                "com.github.olga_yakovleva.rhvoice.android");
         if (store.getString("key", "").isEmpty()) askKey();
     }
 

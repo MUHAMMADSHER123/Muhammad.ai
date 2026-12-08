@@ -336,11 +336,22 @@ public class MainActivity extends Activity {
         } catch (JSONException ignored) {
             // history is optional
         }
-        if ((speakNext || store.getBoolean("voice", false)) && speech.isLanguageAvailable(new Locale("uz", "UZ"))
-                >= TextToSpeech.LANG_AVAILABLE) {
-            speech.setLanguage(new Locale("uz", "UZ"));
-            speech.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "answer");
+        if (speakNext || store.getBoolean("voice", false)) readAloud(answer);
+    }
+
+    // Uzbek voice if the phone has one, otherwise Turkish (reads Latin Uzbek with an accent).
+    private void readAloud(String answer) {
+        for (Locale locale : new Locale[] {new Locale("uz", "UZ"), new Locale("tr", "TR")}) {
+            if (speech.setLanguage(locale) >= TextToSpeech.LANG_AVAILABLE) {
+                String clean = answer.replaceAll("https?://\\S+|[*#`_]", "");
+                int limit = TextToSpeech.getMaxSpeechInputLength() - 1;
+                if (clean.length() > limit) clean = clean.substring(0, limit);
+                speech.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "answer");
+                return;
+            }
         }
+        Toast.makeText(this, "Telefonda o'zbekcha yoki turkcha ovoz o'rnatilmagan",
+                Toast.LENGTH_LONG).show();
     }
 
     private String geminiBody(JSONArray turns) throws JSONException {

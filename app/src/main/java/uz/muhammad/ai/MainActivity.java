@@ -7,14 +7,18 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.text.InputType;
+import android.view.Gravity;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -47,7 +51,7 @@ public class MainActivity extends Activity {
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private SharedPreferences store;
     private JSONArray history = new JSONArray();
-    private TextView chat;
+    private LinearLayout messages;
     private EditText input;
     private Button send;
     private ScrollView scroll;
@@ -76,53 +80,122 @@ public class MainActivity extends Activity {
         if (store.getString("key", "").isEmpty()) askKey();
     }
 
+    private static final int BACKGROUND = 0xFF0E1018;
+    private static final int SURFACE = 0xFF1B1E2B;
+    private static final int ACCENT = 0xFF4F6BFF;
+    private static final int TEXT = 0xFFF2F3F8;
+    private static final int MUTED = 0xFF9A9FB5;
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    private TextView label(String text, int size, int color) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        return view;
+    }
+
+    private Button pill(String title, int color, Runnable action) {
+        Button button = button(title, action);
+        button.setAllCaps(false);
+        button.setTextColor(TEXT);
+        button.setBackground(rounded(color, 24));
+        button.setStateListAnimator(null);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(dp(14), 0, dp(14), 0);
+        return button;
+    }
+
+    private LinearLayout.LayoutParams spaced(int width, int height) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, height);
+        params.setMarginStart(dp(8));
+        return params;
+    }
+
     private void buildLayout() {
+        getWindow().setStatusBarColor(BACKGROUND);
+        getWindow().setNavigationBarColor(BACKGROUND);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
-        root.setPadding(24, 24, 24, 24);
+        root.setBackgroundColor(BACKGROUND);
+        root.setPadding(dp(14), dp(10), dp(14), dp(10));
 
-        LinearLayout top = new LinearLayout(this);
-        top.addView(button("Sozlamalar", this::openSettings));
-        top.addView(button("Tozalash", () -> {
-            generation++;
-            history = new JSONArray();
-            store.edit().remove("history").apply();
-            chat.setText("");
-            send.setEnabled(true);
-        }));
-        top.addView(button("To'xtatish", () -> {
+        // header: avatar, title, actions
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout avatar = new FrameLayout(this);
+        avatar.setBackground(rounded(ACCENT, 23));
+        avatar.setClipToOutline(true);
+        TextView letter = label("M", 20, TEXT);
+        letter.setGravity(Gravity.CENTER);
+        avatar.addView(letter, new FrameLayout.LayoutParams(-1, -1));
+        photo = new ImageView(this);
+        photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        avatar.addView(photo, new FrameLayout.LayoutParams(-1, -1));
+        header.addView(avatar, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        TextView title = label("Muhammad", 20, TEXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setPadding(dp(12), 0, 0, 0);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(pill("\u25A0", SURFACE, () -> {
             generation++;
             speech.stop();
             send.setEnabled(true);
-        }));
-        root.addView(top);
-
-        photo = new ImageView(this);
-        photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int height = (int) (160 * getResources().getDisplayMetrics().density);
-        root.addView(photo, new LinearLayout.LayoutParams(-1, height));
+        }), spaced(dp(44), dp(40)));
+        header.addView(pill("Yangi", SURFACE, () -> {
+            generation++;
+            speech.stop();
+            history = new JSONArray();
+            store.edit().remove("history").apply();
+            messages.removeAllViews();
+            send.setEnabled(true);
+        }), spaced(-2, dp(40)));
+        header.addView(pill("\u2699", SURFACE, this::openSettings), spaced(dp(44), dp(40)));
+        root.addView(header);
         showPhoto();
 
-        chat = new TextView(this);
-        chat.setTextSize(17);
-        chat.setTextIsSelectable(true);
+        messages = new LinearLayout(this);
+        messages.setOrientation(LinearLayout.VERTICAL);
+        messages.setPadding(0, dp(12), 0, dp(12));
         scroll = new ScrollView(this);
-        scroll.addView(chat);
+        scroll.addView(messages);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
+        // input bar: mic, text field, send
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.BOTTOM);
+        bar.addView(pill("\uD83C\uDFA4", SURFACE, this::listen),
+                new LinearLayout.LayoutParams(dp(48), dp(48)));
         input = new EditText(this);
-        input.setHint("Xabar yozing");
-        root.addView(input);
-
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.addView(button("Ovoz", this::listen));
-        send = button("Yuborish", () -> {
+        input.setHint("Xabar yozing...");
+        input.setTextColor(TEXT);
+        input.setHintTextColor(MUTED);
+        input.setBackground(rounded(SURFACE, 24));
+        input.setPadding(dp(18), dp(12), dp(18), dp(12));
+        input.setMaxLines(5);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        LinearLayout.LayoutParams field = new LinearLayout.LayoutParams(0, -2, 1);
+        field.setMarginStart(dp(8));
+        bar.addView(input, field);
+        send = pill("\u27A4", ACCENT, () -> {
             speakNext = false;
             ask(input.getText().toString().trim());
         });
-        bottom.addView(send);
-        root.addView(bottom);
+        bar.addView(send, spaced(dp(48), dp(48)));
+        root.addView(bar);
         setContentView(root);
     }
 
@@ -133,8 +206,18 @@ public class MainActivity extends Activity {
         return button;
     }
 
+    // One chat bubble: the owner's on the right, everything else on the left.
     private void show(String who, String text) {
-        chat.append(who + ": " + text + "\n\n");
+        boolean mine = "Siz".equals(who);
+        TextView bubble = label("Xato".equals(who) ? "Xato: " + text : text, 16, TEXT);
+        bubble.setTextIsSelectable(true);
+        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
+        bubble.setBackground(rounded(mine ? ACCENT : SURFACE, 18));
+        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.gravity = mine ? Gravity.END : Gravity.START;
+        params.topMargin = dp(8);
+        messages.addView(bubble, params);
         scroll.post(() -> scroll.fullScroll(ScrollView.FOCUS_DOWN));
     }
 
@@ -258,7 +341,6 @@ public class MainActivity extends Activity {
             image = BitmapFactory.decodeFile(photoFile().getPath(), options);
         }
         photo.setImageBitmap(image);
-        photo.setVisibility(image == null ? ImageView.GONE : ImageView.VISIBLE);
     }
 
     private void listen() {

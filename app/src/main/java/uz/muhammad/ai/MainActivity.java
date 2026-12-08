@@ -39,10 +39,6 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final String MODEL = "gemini-3.8-flash";
-    private static final String RUNTIME = "\n\n# RUNTIME\nPlatforma: Android ilovasi. "
-            + "Ulangan yagona vosita: Google qidiruvi. Telegram, qo'ng'iroq, fayl, ekran, "
-            + "eslatma va xabar yuborish ulanmagan; so'ralsa ochiq ayt. "
-            + "Foydalanuvchi ohangiga mos muomala qil, salomga alik ol.";
     private static final int VOICE = 1;
     private static final int HISTORY_LIMIT = 20;
     private static final int PHOTO = 2;
@@ -144,8 +140,8 @@ public class MainActivity extends Activity {
         EditText field = new EditText(this);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         new AlertDialog.Builder(this)
-                .setTitle("Gemini API kaliti")
-                .setMessage("aistudio.google.com saytidan oling")
+                .setTitle("AI API kaliti")
+                .setMessage("Mistral yoki Gemini kaliti")
                 .setView(field)
                 .setPositiveButton("Saqlash", (d, w) -> {
                     String key = field.getText().toString().trim();
@@ -176,7 +172,7 @@ public class MainActivity extends Activity {
             photoFile().delete();
             showPhoto();
         }));
-        box.addView(button("Gemini kalitini o'zgartirish", this::askKey));
+        box.addView(button("API kalitini o'zgartirish", this::askKey));
         ScrollView holder = new ScrollView(this);
         holder.addView(box);
         new AlertDialog.Builder(this)
@@ -212,7 +208,7 @@ public class MainActivity extends Activity {
     }
 
     private String prompt() {
-        String text = rulesFile() + RUNTIME;
+        String text = rulesFile();
         String name = store.getString("name", "");
         String rules = store.getString("rules", "");
         if (!name.isEmpty()) text += " Foydalanuvchining ismi: " + name + ".";
@@ -302,16 +298,11 @@ public class MainActivity extends Activity {
             askKey();
             return;
         }
+        boolean gemini = key.startsWith("AIza") || key.startsWith("AQ.");
         String body;
         try {
-            JSONArray contents = new JSONArray(history.toString()).put(turn("user", text));
-            body = new JSONObject()
-                    .put("systemInstruction", new JSONObject().put("parts",
-                            new JSONArray().put(new JSONObject().put("text", prompt()))))
-                    .put("contents", contents)
-                    .put("tools", new JSONArray().put(
-                            new JSONObject().put("google_search", new JSONObject())))
-                    .toString();
+            JSONArray turns = new JSONArray(history.toString()).put(turn("user", text));
+            body = gemini ? geminiBody(turns) : mistralBody(turns);
         } catch (JSONException e) {
             return;
         }
@@ -321,7 +312,7 @@ public class MainActivity extends Activity {
         int mine = ++generation;
         network.execute(() -> {
             try {
-                String answer = request(key, body);
+                String answer = gemini ? askGemini(key, body) : askMistral(key, body);
                 runOnUiThread(() -> {
                     if (mine == generation) finishAnswer(text, answer);
                 });
@@ -352,37 +343,91 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static String request(String key, String body) throws Exception {
-        HttpURLConnection http = (HttpURLConnection) new URL(
-                "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL
-                        + ":generateContent").openConnection();
+    private String geminiBody(JSONArray turns) throws JSONException {
+        return new JSONObject()
+                .put("systemInstruction", new JSONObject().put("parts",
+                        new JSONArray().put(new JSONObject().put("text", prompt()))))
+                .put("contents", turns)
+                .put("tools", new JSONArray().put(
+                        new JSONObject().put("google_search", new JSONObject())))
+                .toString();
+    }
+
+    private String mistralBody(JSONArray turns) throws JSONException {
+        JSONArray inputs = new JSONArray();
+        for (int i = 0; i < turns.length(); i++) {
+            JSONObject turn = turns.getJSONObject(i);
+            inputs.put(new JSONObject()
+                    .put("role", "user".equals(turn.getString("role")) ? "user" : "assistant")
+                    .put("content", turn.getJSONArray("parts").getJSONObject(0).getString("text")));
+        }
+        return new JSONObject()
+                .put("model", "mistral-medium-latest")
+                .put("instructions", prompt())
+                .put("inputs", inputs)
+                .put("tools", new JSONArray().put(new JSONObject().put("type", "web_search")))
+                .put("store", false)
+                .toString();
+    }
+
+    private static String askGemini(String key, String body) throws Exception {
+        JSONObject reply = post("https://generativelanguage.googleapis.com/v1beta/models/"
+                + MODEL + ":generateContent", "x-goog-api-key", key, body);
+        JSONArray parts = reply.getJSONArray("candidates")
+                .getJSONObject(0).getJSONObject("content").getJSONArray("parts");
+        StringBuilder answer = new StringBuilder();
+        for (int i = 0; i < parts.length(); i++) {
+            JSONObject part = parts.getJSONObject(i);
+            if (!part.optBoolean("thought")) answer.append(part.optString("text"));
+        }
+        return answer.toString().trim();
+    }
+
+    private static String askMistral(String key, String body) throws Exception {
+        JSONArray outputs = post("https://api.mistral.ai/v1/conversations",
+                "Authorization", "Bearer " + key, body).getJSONArray("outputs");
+        StringBuilder answer = new StringBuilder();
+        for (int i = 0; i < outputs.length(); i++) {
+            JSONObject output = outputs.getJSONObject(i);
+            if (!"message.output".equals(output.optString("type"))) continue;
+            Object content = output.get("content");
+            if (content instanceof String) {
+                answer.append((String) content);
+                continue;
+            }
+            JSONArray chunks = (JSONArray) content;
+            for (int j = 0; j < chunks.length(); j++) {
+                JSONObject chunk = chunks.getJSONObject(j);
+                if ("text".equals(chunk.optString("type"))) answer.append(chunk.optString("text"));
+            }
+        }
+        if (answer.length() == 0) throw new Exception("Model javob qaytarmadi");
+        return answer.toString().trim();
+    }
+
+    private static JSONObject post(String url, String header, String value, String body)
+            throws Exception {
+        HttpURLConnection http = (HttpURLConnection) new URL(url).openConnection();
         try {
             http.setRequestMethod("POST");
             http.setConnectTimeout(20000);
             http.setReadTimeout(120000);
             http.setRequestProperty("Content-Type", "application/json");
-            http.setRequestProperty("x-goog-api-key", key);
+            http.setRequestProperty(header, value);
             http.setDoOutput(true);
             try (OutputStream out = http.getOutputStream()) {
                 out.write(body.getBytes(StandardCharsets.UTF_8));
             }
             int code = http.getResponseCode();
-            if (code != 200) throw new Exception("Gemini xatosi " + code);
-            String reply;
+            if (code == 401 || code == 403) throw new Exception("Kalit qabul qilinmadi (" + code + ")");
+            if (code == 429) throw new Exception("Bepul limit tugadi, birozdan keyin urining");
+            if (code != 200) throw new Exception("Server xatosi " + code);
             try (InputStream in = http.getInputStream()) {
                 java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
                 byte[] chunk = new byte[4096];
                 for (int n; (n = in.read(chunk)) > 0; ) buffer.write(chunk, 0, n);
-                reply = buffer.toString("UTF-8");
+                return new JSONObject(buffer.toString("UTF-8"));
             }
-            JSONArray parts = new JSONObject(reply).getJSONArray("candidates")
-                    .getJSONObject(0).getJSONObject("content").getJSONArray("parts");
-            StringBuilder answer = new StringBuilder();
-            for (int i = 0; i < parts.length(); i++) {
-                JSONObject part = parts.getJSONObject(i);
-                if (!part.optBoolean("thought")) answer.append(part.optString("text"));
-            }
-            return answer.toString().trim();
         } finally {
             http.disconnect();
         }

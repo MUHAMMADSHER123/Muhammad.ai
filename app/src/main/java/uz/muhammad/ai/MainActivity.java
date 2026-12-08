@@ -5,6 +5,9 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
@@ -12,6 +15,7 @@ import android.text.InputType;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -21,6 +25,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -41,6 +47,8 @@ public class MainActivity extends Activity {
             + "Sen Telegram, qo'ng'iroq va telefonni boshqara olmaysan; so'ralsa ochiq ayt.";
     private static final int VOICE = 1;
     private static final int HISTORY_LIMIT = 20;
+    private static final int PHOTO = 2;
+    private ImageView photo;
 
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private SharedPreferences store;
@@ -93,6 +101,12 @@ public class MainActivity extends Activity {
             send.setEnabled(true);
         }));
         root.addView(top);
+
+        photo = new ImageView(this);
+        photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int height = (int) (160 * getResources().getDisplayMetrics().density);
+        root.addView(photo, new LinearLayout.LayoutParams(-1, height));
+        showPhoto();
 
         chat = new TextView(this);
         chat.setTextSize(17);
@@ -159,6 +173,11 @@ public class MainActivity extends Activity {
         box.addView(name);
         box.addView(rules);
         box.addView(voice);
+        box.addView(button("Rasm tanlash", this::pickPhoto));
+        box.addView(button("Rasmni olib tashlash", () -> {
+            photoFile().delete();
+            showPhoto();
+        }));
         box.addView(button("Gemini kalitini o'zgartirish", this::askKey));
         ScrollView holder = new ScrollView(this);
         holder.addView(box);
@@ -183,6 +202,49 @@ public class MainActivity extends Activity {
         return text;
     }
 
+    private File photoFile() {
+        return new File(getFilesDir(), "photo");
+    }
+
+    private void pickPhoto() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        try {
+            startActivityForResult(intent, PHOTO);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Rasm tanlash oynasi topilmadi", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // The photo is copied into the app's private storage and never uploaded.
+    private void savePhoto(Uri source) {
+        try (InputStream in = getContentResolver().openInputStream(source);
+             FileOutputStream out = new FileOutputStream(photoFile())) {
+            byte[] chunk = new byte[8192];
+            for (int n; (n = in.read(chunk)) > 0; ) out.write(chunk, 0, n);
+        } catch (Exception e) {
+            photoFile().delete();
+            Toast.makeText(this, "Rasmni ochib bo'lmadi", Toast.LENGTH_LONG).show();
+        }
+        showPhoto();
+    }
+
+    private void showPhoto() {
+        Bitmap image = null;
+        if (photoFile().exists()) {
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(photoFile().getPath(), options);
+            options.inSampleSize = Math.max(1,
+                    Math.max(options.outWidth, options.outHeight) / 1000);
+            options.inJustDecodeBounds = false;
+            image = BitmapFactory.decodeFile(photoFile().getPath(), options);
+        }
+        photo.setImageBitmap(image);
+        photo.setVisibility(image == null ? ImageView.GONE : ImageView.VISIBLE);
+    }
+
     private void listen() {
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -198,6 +260,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PHOTO && result == RESULT_OK && data != null && data.getData() != null) {
+            savePhoto(data.getData());
+            return;
+        }
         if (request != VOICE || result != RESULT_OK || data == null) return;
         ArrayList<String> words = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
         if (words != null && !words.isEmpty() && send.isEnabled()) {
